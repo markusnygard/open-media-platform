@@ -32,6 +32,10 @@ func fail(w http.ResponseWriter, err error) {
 		code, msg = http.StatusUnprocessableEntity, err.Error()
 	case errors.Is(err, errNotReady):
 		code, msg = http.StatusConflict, err.Error()
+	case errors.Is(err, errGraphicsOff):
+		code, msg = http.StatusServiceUnavailable, err.Error()
+	case errors.Is(err, errGraphics):
+		code, msg = http.StatusBadGateway, err.Error()
 	default:
 		slog.Warn("newscut", "error", err)
 	}
@@ -164,6 +168,7 @@ func (m *Module) Mount(rt module.Routes, d module.Deps) error {
 				_ = os.Remove(x.Path)
 			}
 		}
+		s.gfx.RemoveProject(id)
 		s.log(actor(r), id, "project_deleted", nil)
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -231,6 +236,78 @@ func (m *Module) Mount(rt module.Routes, d module.Deps) error {
 			return
 		}
 		writeJSON(w, 201, src)
+	})
+
+	// Grafik: wählbare Vorlagen, Auftrag an den Renderdienst, Stand.
+	rt.Handle("GET "+base+"/projects/{id}/graphics/templates", edit, func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.st.get(r.Context(), r.PathValue("id"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		format, err := graphicFormat(p.Rate, p.Width, p.Height)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		list, err := s.gfx.Templates(r.Context(), format)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"format": format, "templates": list})
+	})
+	rt.Handle("POST "+base+"/projects/{id}/graphics", edit, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Template string                     `json:"template"`
+			Data     map[string]json.RawMessage `json:"data"`
+			Frames   int64                      `json:"frames"`
+		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		p, err := s.st.get(r.Context(), r.PathValue("id"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		src, err := s.gfx.Add(r.Context(), p, in.Template, in.Data, in.Frames)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		s.log(actor(r), p.ID, "graphic_requested", map[string]any{"ref": src.Ref, "template": in.Template, "frames": in.Frames})
+		writeJSON(w, 202, src)
+	})
+	rt.Handle("POST "+base+"/projects/{id}/graphics/preview", edit, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Template string                     `json:"template"`
+			Data     map[string]json.RawMessage `json:"data"`
+		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		p, err := s.st.get(r.Context(), r.PathValue("id"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		png, err := s.gfx.Preview(r.Context(), p, in.Template, in.Data)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(png)
+	})
+	rt.Handle("GET "+base+"/graphics/{gid}", view, func(w http.ResponseWriter, r *http.Request) {
+		src, err := s.gfx.Resolve("gfx:" + r.PathValue("gid"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, 200, src)
 	})
 
 	// Vorschau darf, wer schneidet; eine Ausgabe als Asset braucht „render“.

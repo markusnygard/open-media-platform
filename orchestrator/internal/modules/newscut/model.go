@@ -10,11 +10,12 @@ import (
 	"github.com/infantilo/openmediaplatform/orchestrator/internal/modules/review"
 )
 
-// Spuren: eine Bildspur, O-Ton und Voice-over/Atmo.
+// Spuren: eine Bildspur, O-Ton und Voice-over/Atmo, darüber eine Grafikspur.
 const (
 	TrackV  = "v"
 	TrackA1 = "a1"
 	TrackA2 = "a2"
+	TrackG  = "g"
 )
 
 const (
@@ -30,7 +31,7 @@ const (
 type Clip struct {
 	ID      string  `json:"id"`
 	Track   string  `json:"track"`
-	Ref     string  `json:"ref"` // asset:<id> | rec:<Aufnahmeauftrag> | vo:<id>
+	Ref     string  `json:"ref"` // asset:<id> | rec:<Aufnahmeauftrag> | vo:<id> | gfx:<id>
 	In      int64   `json:"in"`
 	Out     int64   `json:"out"`
 	At      int64   `json:"at"`
@@ -98,7 +99,7 @@ func Validate(d Doc, rate review.Rate, sources map[string]Source) []string {
 			p = append(p, n+": Kennung fehlt oder ist doppelt")
 		}
 		ids[c.ID] = true
-		if c.Track != TrackV && c.Track != TrackA1 && c.Track != TrackA2 {
+		if c.Track != TrackV && c.Track != TrackA1 && c.Track != TrackA2 && c.Track != TrackG {
 			p = append(p, n+": unbekannte Spur")
 			continue
 		}
@@ -120,7 +121,11 @@ func Validate(d Doc, rate review.Rate, sources map[string]Source) []string {
 		if c.Track == TrackV && !s.HasVideo {
 			p = append(p, n+": Quelle hat kein Bild")
 		}
-		if c.Track != TrackV && s.AudioStreams == 0 {
+		if (c.Track == TrackG) != (s.Graphic != nil) {
+			p = append(p, n+": Grafik gehört auf die Grafikspur, anderes Material nicht")
+			continue
+		}
+		if c.Track != TrackV && c.Track != TrackG && s.AudioStreams == 0 {
 			p = append(p, n+": Quelle hat keinen Ton")
 		}
 		if s.HasVideo && !sameRate(s.Rate, rate) {
@@ -130,7 +135,7 @@ func Validate(d Doc, rate review.Rate, sources map[string]Source) []string {
 			p = append(p, fmt.Sprintf("%s: Out %d liegt hinter dem verfügbaren Material (%d Bilder)", n, c.Out, s.Frames))
 		}
 	}
-	for _, t := range []string{TrackV, TrackA1, TrackA2} {
+	for _, t := range []string{TrackV, TrackA1, TrackA2, TrackG} {
 		cl := d.Track(t)
 		for i := 1; i < len(cl); i++ {
 			if cl[i].At < cl[i-1].End() {

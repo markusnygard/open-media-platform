@@ -32,6 +32,8 @@ type Source struct {
 	// AssetID: Asset hinter der Quelle (leer bei Voice-over und laufender Aufnahme); darüber lädt das Playout die Datei.
 	AssetID string `json:"-"`
 	Rev     string `json:"-"`
+	// Graphic: nur bei Grafiken (Vorlage, Daten, Stand des Renderns).
+	Graphic *Graphic `json:"graphic,omitempty"`
 }
 
 // Media löst Quellverweise auf. In Tests durch eine Attrappe ersetzbar.

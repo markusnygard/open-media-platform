@@ -1119,7 +1119,7 @@ Originaldatei wird dabei nie verändert.
 
 ## 5c-3. News Cut (Rohschnitt über mehrere Dateien)
 
-Reiter **News Cut**. Ein Schnittprojekt hat eine Bildspur (V), O-Ton (A1) und Voice-over/Atmo (A2). Die Originale
+Reiter **News Cut**. Ein Schnittprojekt hat eine Bildspur (V), O-Ton (A1), Voice-over/Atmo (A2) und eine Grafikspur (G). Die Originale
 bleiben unverändert. Rechte: *News Cut ansehen*, *Schneiden*, *Ausgeben*; wer schneiden darf, sieht damit das
 Material des Eingangs und laufender Aufnahmen.
 
@@ -1150,6 +1150,13 @@ Material des Eingangs und laufender Aufnahmen.
    kurz haken; maßgeblich bleibt die gerenderte Vorschau.
 7. **Speichern** ist ein eigener Knopf.
 8. In der Zeitleiste zeigen Video-Clips an In und Out ein kleines Vorschaubild (bei schmalen Clips nur an In), sobald der Proxy der Quelle fertig ist.
+9. **Grafik (Bauchbinde, Titel …):** Einfügemarke setzen, *+ Grafik*, Vorlage, Dauer und Texte wählen; das Standbild
+   zeigt die Grafik sofort. *In die Zeitleiste* legt sie auf Spur G und rendert sie im Hintergrund („wird gerendert“).
+   Weiterschneiden und speichern geht dabei, ausgeben erst danach. Zum Ändern den Clip anklicken und *Grafik ändern*;
+   auch verlängern geht nur so, kürzen und Blenden wie bei anderen Clips. Grafik folgt dem Bild, über dem sie beginnt:
+   Rückt es, rückt sie mit; *Entfernen und aufrücken* nimmt sie mit. Zu sehen ist sie in der gerenderten Vorschau, nicht
+   bei *▶ Zeitleiste abspielen*. Ein Projekt mit Grafik ist nicht direkt sendbar, sondern wird zuerst gerendert.
+   Möglich bei 25 und 50 Bildern/s, wenn ein Grafik-Renderer eingerichtet ist (HANDBUCH, *News Cut*).
 
 **Stream Deck:** Ist ein Stream Deck verbunden, erscheint **News Cut** als eigener Reiter am Gerät, solange ein Projekt offen ist. Tasten: ◀ 1 / ▶ (Wiedergabe) /
 1 ▶, IN, OUT (mit Timecode), EINFÜGEN, ÜBERSCHR., B-ROLL, ATMO, ◀◀ 10 / 10 ▶▶, ANS ENDE, SPEICHERN, VORSCHAU, MXF, MP4 (Ausgabe mit Fortschritt in %).

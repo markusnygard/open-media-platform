@@ -5273,7 +5273,7 @@ in der Originaldatei.
 
 ### 40.5 Grenzen und offene Punkte
 
-- Keine Effekte, Titel, Farbkorrektur, mehrere Bildspuren.
+- Keine Effekte, Farbkorrektur, mehrere Bildspuren (Titel und Bauchbinden: Grafikspur, §40.7).
 - Nur lokal lesbare Ablagen (wie Eingang).
 - Material mit abweichender Bildrate: Vorschlag erste Stufe ablehnen, nicht still wandeln.
 - Rechenlast: Mitleser und Rendern belegen den Orchestrator-Host; Grenze gleichzeitiger Läufe nötig.
@@ -5304,6 +5304,38 @@ in der Originaldatei.
   - Dabei gefunden: Der MXF-Zweig des Players lud keine Datei mit **einer Stereospur** (`Noformat`). Behoben:
     Mehrkanal-Spuren werden in Einzelkanäle zerlegt (nachgemessen mit einer Stereo-MXF, bildgenau mit Ton). Die
     MXF-Ausgabe von News Cut schreibt trotzdem zwei Mono-Spuren.
+
+### 40.7 Grafikspur (2026-12-17)
+
+Spur G über dem Bild mit OGraf-Grafiken (`ograf.ebu.io` v1), eingerechnet in Vorschau, MXF und MP4. Ohne eingerichteten
+Renderdienst bleibt alles wie bisher.
+
+- **Renderdienst als eigener Prozess/Container**, angesprochen über HTTP (`OMP_NEWSCUT_GRAPHICS_URL`). Grund:
+  Vorlagen sind fremder Programmcode und brauchen einen Browser; beides gehört nicht in den Orchestrator. Es gibt keinen
+  mitgelieferten Dienst. Erwartete Schnittstelle (`Authorization: Bearer <Token>`):
+
+  | Aufruf | Zweck |
+  |---|---|
+  | `GET /api/graphics` | Liste `{ref, name, formats[], schema}`; `schema` aus dem OGraf-Manifest |
+  | `POST /api/preview` `{graphic, format, data}` | ein Standbild als PNG |
+  | `POST /api/renders` `{graphic, format, durationFrames, data, schedule:"auto", encodes:["prores"]}` | Auftrag, Antwort `{id}`; `auto`: die Ausblende endet mit dem letzten Bild |
+  | `GET /api/renders/{id}` | `{state: queued\|running\|done\|failed\|cancelled, error}` |
+  | `GET /api/renders/{id}/files/graphic.mov` | Ergebnis: ProRes 4444 mit Alphakanal (nicht vormultipliziert), genau `durationFrames` Bilder |
+
+  Formate: `1080p25`, `1080p50`, `2160p25`, `2160p50`, `1080x1920p…`, `1080x1080p…`. Andere Größen gleichen
+  Seitenverhältnisses (720p) werden skaliert; andere Bildraten und Seitenverhältnisse lehnt News Cut ab.
+- **Ablage wie Voice-over:** `<Daten>/graphics/<id>.mov` mit `<id>.json` (Vorlage, Daten, Stand). Verweis `gfx:<id>`.
+  Eine Grafik wird nie verändert: Ändern rendert eine neue und tauscht sie im Clip aus, so bleibt „Rückgängig“ möglich.
+  Das Ergebnis wird im Hintergrund abgeholt, auch nach einem Neustart. Gelöscht wird mit dem Projekt.
+- **Vorgaben der Vorlage** ergänzt der Orchestrator, weil der Dienst Daten unverändert nimmt.
+- **Speichern** geht während des Renderns, **Ausgeben** erst, wenn alle Grafiken fertig sind.
+- **Grafik folgt dem Bild,** über dem sie beginnt (einfügen, aufrücken, trimmen, umsortieren). A2 bleibt dagegen liegen;
+  bei Bauchbinden stünde sonst ein Name unter der falschen Person. Beim Entfernen mit Aufrücken geht die Grafik mit.
+- **Sicherheit:** Adresse und Token nur aus der Umgebung; Weiterleitungen werden nicht verfolgt; Browser sprechen nie
+  direkt mit dem Dienst; Auftragskennungen und Größen werden geprüft.
+- **Nicht direkt sendbar** (§40.4 Nr. 2). OTIO-Export: Spur V2 mit Vorlage und Daten in den Metadaten.
+- **Grenzen:** „▶ Zeitleiste abspielen“ zeigt keine Grafik; verschachtelte Felder einer Vorlage sind nicht änderbar; eine
+  Grafikspur; kein Zeilensprung. Dieselben Daten live über `omp-ograf` zu senden, statt sie einzurechnen, ist nicht gebaut.
 
 ## 41. KI-Zugang über MCP (Kap. 119, Entwurf 2026-12-13, noch kein Code)
 

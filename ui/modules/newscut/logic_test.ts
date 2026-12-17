@@ -86,3 +86,37 @@ Deno.test("B-Bilder über O-Ton werden frei verschoben, nichts anderes rückt", 
   assertEquals(ton(trim(c, b, "out", -5, true)), ton(c));
   assertEquals(move(c, b, 60, 70, false, id), null); // dort liegt Bild
 });
+
+// Zwei Personen (a, b) mit je einer Bauchbinde; nach jedem Umschnitt muss jede Bauchbinde über ihrem Bild liegen.
+const named = () => {
+  let c = insert([], { ref: "a", in: 0, out: 100 }, ["v", "a1"], 0, id);
+  c = insert(c, { ref: "b", in: 0, out: 100 }, ["v", "a1"], 100, id);
+  c = overwrite(c, { ref: "ga", in: 0, out: 50 }, ["g"], 10, id);
+  return overwrite(c, { ref: "gb", in: 0, out: 50 }, ["g"], 120, id);
+};
+const titles = (c: Clip[] | null) => shape((c ?? []).filter((x) => x.track === "g"));
+const pic = (c: Clip[], ref: string) => c.find((x) => x.track === "v" && x.ref === ref)!;
+
+Deno.test("Grafik folgt dem Bild darunter: einfügen, aufrücken, trimmen, umsortieren", () => {
+  const c = named();
+  assertEquals(titles(insert(c, { ref: "n", in: 0, out: 30 }, ["v", "a1"], 0, id)), ["g:ga[0,50)@40", "g:gb[0,50)@150"]);
+  // Einfügung trennt Bild b vor bzw. nach dem Anfang der Bauchbinde
+  assertEquals(titles(insert(c, { ref: "n", in: 0, out: 30 }, ["v", "a1"], 110, id)), ["g:ga[0,50)@10", "g:gb[0,50)@150"]);
+  assertEquals(titles(insert(c, { ref: "n", in: 0, out: 30 }, ["v", "a1"], 130, id)), ["g:ga[0,50)@10", "g:gb[0,50)@120"]);
+  assertEquals(titles(remove(c, pic(c, "a").id, true)), ["g:gb[0,50)@20"]); // die Bauchbinde von a geht mit
+  assertEquals(titles(remove(c, pic(c, "a").id, false)), ["g:ga[0,50)@10", "g:gb[0,50)@120"]);
+  assertEquals(titles(trim(c, pic(c, "a").id, "out", -20, true)), ["g:ga[0,50)@10", "g:gb[0,50)@100"]);
+  assertEquals(titles(move(c, pic(c, "b").id, 0, 0, false, id)), ["g:ga[0,50)@110", "g:gb[0,50)@20"]);
+});
+
+Deno.test("Grafik: Zusammenstoß kürzt die vordere, eigene Änderungen rücken nichts, Überlappung wird abgelehnt", () => {
+  const c = named();
+  const short = trim(c, pic(c, "a").id, "out", -80, true); // a endet bei 20, gb rückt auf 40
+  assertEquals(titles(short), ["g:ga[0,30)@10", "g:gb[0,50)@40"]);
+  assertEquals(overlaps(short), false);
+  const ga = c.find((x) => x.ref === "ga")!;
+  assertEquals(shape(trim(c, ga.id, "out", -10, true)).filter((x) => !x.startsWith("g:ga")), shape(c).filter((x) => !x.startsWith("g:ga")));
+  assertEquals(titles(move(c, ga.id, 60, 60, false, id)), ["g:ga[0,50)@60", "g:gb[0,50)@120"]);
+  assertEquals(move(c, ga.id, 90, 90, false, id), null);
+  assertEquals(titles(remove(c, ga.id, true)), ["g:gb[0,50)@120"]);
+});

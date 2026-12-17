@@ -3,6 +3,7 @@
 import { apiFetch, authToken, confirmDialog, dateLocale, deckTabRegister, deckTabUnregister, showToast, t } from "../host.ts";
 import type { AdapterLayout, LayoutContext, StreamDeckAdapter } from "../../shell/streamdeck/adapter.ts";
 import { layoutNewsCut, type NcAct, type NcDeckState, type NcLayout } from "./deck-logic.ts";
+import { type Field, formData, formFields, parseField, type Schema } from "./graphics-logic.ts";
 import { clipVolume, laneAt } from "./live-logic.ts";
 import {
   change,
@@ -33,6 +34,12 @@ interface Source {
   frames: number;
   rate: Rate;
   audioStreams: number;
+  graphic?: { template: string; name: string; data: Record<string, unknown>; state: "rendering" | "ready" | "failed"; error?: string };
+}
+interface GraphicTemplate {
+  ref: string;
+  name: string;
+  schema?: Schema;
 }
 interface Project {
   id: string;
@@ -91,6 +98,8 @@ function btn(text: string, role: string, onClick: () => void): HTMLButtonElement
   b.addEventListener("click", onClick);
   return b;
 }
+// Farbe je Spur
+const LANE: Record<Track, [string, string]> = { g: ["#6b4a8a", "nc.trackG"], v: ["#3a5a7d", "nc.trackV"], a1: ["#4a7d4a", "nc.trackA1"], a2: ["#7d5a3a", "nc.trackA2"] };
 const DIM = "color:var(--omp-text-dim);font-size:var(--omp-font-size-xs);";
 const BOX = "border:1px solid var(--omp-border);border-radius:0;padding:8px;box-sizing:border-box;min-width:0;";
 const ROW = "display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
@@ -300,14 +309,21 @@ class NewsCutView extends HTMLElement {
   #previewRaf = 0;
   #jobs = el("div", DIM + "min-height:3em;");
   #direct = el("div", DIM + "min-height:1.4em;");
+  // Grafik: Formular unter der Zeitleiste, Vorlagen des Projekts, Abfrage laufender Renderaufträge
+  #graphics = el("div", BOX + "display:none;margin-top:8px;");
+  #templates: GraphicTemplate[] | null = null;
+  #graphicTimer: ReturnType<typeof setTimeout> | undefined;
+  #graphicStill = "";
 
   connectedCallback() {
     if (!this.#previewFollow) this.#followPreview();
     deckTabRegister("newscut", "News Cut", this); // Stream Deck: Tab für diese Ansicht (Belegung: deck-logic.ts)
     this.style.cssText = "display:block;box-sizing:border-box;width:100%;height:100%;overflow-y:auto;padding:12px 16px;";
     this.tabIndex = -1;
-    if (this.#data) void this.#pollJobs();
-    else void this.#showList();
+    if (this.#data) {
+      void this.#pollJobs();
+      this.#watchGraphics();
+    } else void this.#showList();
   }
   disconnectedCallback() {
     this.#stopLive();
@@ -316,6 +332,7 @@ class NewsCutView extends HTMLElement {
     clearTimeout(this.#deckTimer);
     clearTimeout(this.#proxyTimer);
     clearTimeout(this.#jobTimer);
+    clearTimeout(this.#graphicTimer);
     this.#player.video.pause();
     this.#preview.pause();
     this.#recorder?.stop();
@@ -396,6 +413,7 @@ class NewsCutView extends HTMLElement {
     this.#data = null;
     clearTimeout(this.#proxyTimer);
     clearTimeout(this.#jobTimer);
+    clearTimeout(this.#graphicTimer);
     const r = await call<{ projects: Project[] }>("GET", "/projects");
     this.replaceChildren(el("h2", "margin:0 0 8px;", t("nc.title")));
     if (!r.ok) {
@@ -452,10 +470,13 @@ class NewsCutView extends HTMLElement {
     this.#previewShown = "";
     this.#preview.removeAttribute("src");
     this.#player.clear();
+    this.#templates = null;
+    this.#closeGraphics();
     this.#buildEditor();
     this.#renderAll();
     void this.#loadSources("");
     void this.#pollJobs();
+    this.#watchGraphics();
   }
 
   #buildEditor() {
@@ -563,6 +584,7 @@ class NewsCutView extends HTMLElement {
         this.#cursor = timelineLength(p.doc.clips);
         this.#renderTimeline();
       }),
+      btn(t("nc.graphic"), "nc-graphic", () => void this.#openGraphics(null)),
       record,
       meter,
       this.#meterText,
@@ -570,7 +592,8 @@ class NewsCutView extends HTMLElement {
       latency,
     );
     const line = el("div", BOX + "flex:1;");
-    line.append(tools, this.#timeline);
+    this.#graphics.setAttribute("data-role", "nc-graphics");
+    line.append(tools, this.#timeline, this.#graphics);
     const bottom = el("div", "display:flex;gap:8px;margin-top:8px;align-items:stretch;");
     this.#cursorPlayer.video.setAttribute("data-role", "nc-cursor-video");
     this.#cursorPlayer.video.muted = true;
@@ -857,17 +880,19 @@ class NewsCutView extends HTMLElement {
     const width = Math.max(600, this.#timeline.clientWidth - 110, Math.max(total, timelineLength(clips)) * scale);
     const rows = TRACKS.map((track) => {
       const row = el("div", "display:flex;align-items:center;gap:4px;margin-bottom:3px;");
-      const label = el("span", DIM + "width:100px;flex-shrink:0;", t(track === "v" ? "nc.trackV" : track === "a1" ? "nc.trackA1" : "nc.trackA2"));
+      const label = el("span", DIM + "width:100px;flex-shrink:0;", t(LANE[track][1]));
       const lane = el("div", `position:relative;height:34px;width:${width}px;flex-shrink:0;background:rgba(128,128,128,0.12);cursor:text;`);
       lane.setAttribute("data-role", `nc-lane-${track}`);
       lane.addEventListener("click", (e) => this.#setCursor((e.clientX - lane.getBoundingClientRect().left) / scale, scale));
       for (const c of clips.filter((x) => x.track === track)) {
-        const title = this.#sources.get(c.ref)?.title ?? c.ref;
+        const graphic = this.#sources.get(c.ref)?.graphic;
+        const state = graphic?.state === "rendering" ? `${t("nc.graphicRendering")} · ` : graphic?.state === "failed" ? `${t("nc.graphicFailed")} · ` : "";
+        const title = state + (this.#sources.get(c.ref)?.title ?? c.ref);
         const box = el(
           "div",
           `position:absolute;top:1px;bottom:1px;left:${c.at * scale}px;width:${Math.max(2, clipLen(c) * scale)}px;overflow:hidden;white-space:nowrap;` +
             `font-size:var(--omp-font-size-xs);padding:0 8px;box-sizing:border-box;cursor:grab;border-radius:0;color:#fff;` +
-            `background:${track === "v" ? "#3a5a7d" : track === "a1" ? "#4a7d4a" : "#7d5a3a"};border:2px solid ${c.id === this.#selected ? "#fff" : "transparent"};`,
+            `background:${graphic?.state === "failed" ? "var(--omp-error)" : LANE[track][0]};${graphic?.state === "rendering" ? "opacity:.6;" : ""}border:2px solid ${c.id === this.#selected ? "#fff" : "transparent"};`,
           title,
         );
         box.title = title;
@@ -1041,7 +1066,7 @@ class NewsCutView extends HTMLElement {
       this.#renderTimeline();
       const now = kind === "move" ? undefined : this.#drag!.clips.find((x) => x.id === c.id);
       // Beim Out das letzte Bild, das noch dazugehört.
-      if (now) this.#showTrimFrame(now.ref, kind === "in" ? now.in : now.out - 1, t(kind === "in" ? "nc.in" : "nc.out"), e.clientX, e.clientY);
+      if (now && now.track !== "g") this.#showTrimFrame(now.ref, kind === "in" ? now.in : now.out - 1, t(kind === "in" ? "nc.in" : "nc.out"), e.clientX, e.clientY);
     };
     const finish = (apply: boolean) => {
       removeEventListener("pointermove", onMove);
@@ -1123,11 +1148,14 @@ class NewsCutView extends HTMLElement {
     field("out", t("nc.out"));
     field("at", t("nc.at"));
     if (c.track !== "v") {
-      field("gainDb", t("nc.gain"));
+      if (c.track !== "g") field("gainDb", t("nc.gain"));
       field("fadeIn", t("nc.fadeIn"));
       field("fadeOut", t("nc.fadeOut"));
     }
+    const graphic = this.#sources.get(c.ref)?.graphic;
+    if (graphic?.error) this.#inspector.append(el("div", "color:var(--omp-error);margin-top:4px;", graphic.error));
     const act = el("div", ROW + "margin-top:8px;");
+    if (graphic) act.append(btn(t("nc.graphicEdit"), "nc-graphic-edit", () => void this.#openGraphics(c.id)));
     const drop = (ripple: boolean) => this.#removeSelected(ripple);
     if (c.link) {
       act.append(btn(t("nc.unlink"), "nc-unlink", () => {
@@ -1137,6 +1165,195 @@ class NewsCutView extends HTMLElement {
     }
     act.append(btn(t("nc.remove"), "nc-remove", () => drop(false)), btn(t("nc.removeRipple"), "nc-remove-ripple", () => drop(true)));
     this.#inspector.append(act);
+  }
+
+  // ---- Grafik ----------------------------------------------------------------
+
+  #closeGraphics() {
+    this.#graphics.style.display = "none";
+    this.#graphics.replaceChildren();
+    if (this.#graphicStill) URL.revokeObjectURL(this.#graphicStill);
+    this.#graphicStill = "";
+  }
+
+  // Fragt laufende Grafiken ab, bis alle fertig oder fehlgeschlagen sind; die Zeitleiste zeigt den Stand.
+  #watchGraphics() {
+    clearTimeout(this.#graphicTimer);
+    const open = [...this.#sources.values()].filter((s) => s.graphic?.state === "rendering");
+    if (open.length === 0) return;
+    const project = this.#data?.project;
+    this.#graphicTimer = setTimeout(async () => {
+      const got = await Promise.all(open.map((s) => call<Source>("GET", `/graphics/${s.ref.slice(4)}`)));
+      if (!this.isConnected || !project || this.#data?.project !== project) return;
+      let changed = false;
+      for (const r of got) {
+        if (!r.ok || r.data.graphic?.state === "rendering") continue;
+        this.#sources.set(r.data.ref, r.data);
+        changed = true;
+      }
+      if (changed && !this.#drag && !this.#live) {
+        this.#renderTimeline();
+        this.#renderInspector();
+      }
+      this.#watchGraphics();
+    }, 1500);
+  }
+
+  // Formular öffnen: neue Grafik an der Einfügemarke oder (clipId) eine vorhandene ändern. Ändern rendert eine neue Grafik
+  // und tauscht sie im Clip aus; so bleibt „Rückgängig“ möglich.
+  async #openGraphics(clipId: string | null) {
+    const project = this.#data!.project;
+    const rate = project.rate;
+    const box = this.#graphics;
+    this.#closeGraphics();
+    box.style.display = "block";
+    const head = el("div", ROW + "justify-content:space-between;margin-bottom:6px;");
+    head.append(el("span", "font-weight:600;", t(clipId ? "nc.graphicEdit" : "nc.graphicNew")), btn(t("nc.graphicClose"), "nc-graphic-close", () => this.#closeGraphics()));
+    const body = el("div", DIM, t("nc.graphicLoading"));
+    box.append(head, body);
+    if (!this.#templates) {
+      const r = await call<{ templates: GraphicTemplate[] }>("GET", `/projects/${project.id}/graphics/templates`);
+      if (this.#data?.project !== project) return;
+      if (!r.ok) {
+        body.textContent = r.error;
+        return;
+      }
+      this.#templates = r.data.templates;
+    }
+    if (!body.isConnected) return; // inzwischen geschlossen oder neu geöffnet
+    const templates = this.#templates;
+    const clip = project.doc.clips.find((c) => c.id === clipId);
+    const saved = clip && this.#sources.get(clip.ref)?.graphic;
+    if (templates.length === 0 || (saved && !templates.some((x) => x.ref === saved.template))) {
+      body.textContent = t(saved ? "nc.graphicGone" : "nc.graphicNone");
+      return;
+    }
+
+    const pick = el("select");
+    pick.setAttribute("data-role", "nc-graphic-template");
+    for (const x of templates) pick.append(new Option(x.name, x.ref));
+    if (saved) pick.value = saved.template;
+    const seconds = el("input", "width:80px;");
+    seconds.type = "number";
+    seconds.min = "0.04";
+    seconds.step = "0.5";
+    seconds.setAttribute("data-role", "nc-graphic-seconds");
+    seconds.value = String(clip ? Number((clipLen(clip) * rate.den / rate.num).toFixed(2)) : 5);
+    const form = el("div", "display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 8px;align-items:center;flex:1;min-width:280px;");
+    form.setAttribute("data-role", "nc-graphic-form");
+    const still = el("img", "width:100%;aspect-ratio:16/9;object-fit:contain;display:block;background:repeating-conic-gradient(#555 0% 25%,#777 0% 50%) 0 0/24px 24px;");
+    still.alt = "";
+    still.setAttribute("data-role", "nc-graphic-still");
+    const note = el("div", DIM + "min-height:1.4em;", t("nc.graphicHint"));
+    let data: Record<string, unknown> = {};
+    const invalid = new Set<string>();
+
+    let timer: ReturnType<typeof setTimeout> | undefined, asked = 0;
+    const refresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const n = ++asked;
+        const res = await apiFetch(`/api/v1/newscut/projects/${project.id}/graphics/preview`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ template: pick.value, data }),
+        }).catch(() => null);
+        if (n !== asked || !still.isConnected) return;
+        if (!res?.ok) {
+          const why = (await res?.json().catch(() => null)) as { error?: string } | null | undefined;
+          note.textContent = t("nc.error", { p0: why?.error ?? `HTTP ${res?.status ?? 0}` });
+          return;
+        }
+        const url = URL.createObjectURL(await res.blob());
+        if (this.#graphicStill) URL.revokeObjectURL(this.#graphicStill);
+        this.#graphicStill = url;
+        still.src = url;
+        note.textContent = t("nc.graphicHint");
+      }, 400);
+    };
+    const build = () => {
+      const tpl = templates.find((x) => x.ref === pick.value)!;
+      data = formData(tpl.schema, saved?.template === tpl.ref ? saved.data : {});
+      invalid.clear();
+      form.replaceChildren(...formFields(tpl.schema).flatMap((f) => {
+        const input = this.#graphicInput(f, data[f.key], (v) => {
+          input.style.outline = v === undefined ? "2px solid var(--omp-error)" : "";
+          if (v === undefined) return void invalid.add(f.key);
+          invalid.delete(f.key);
+          data[f.key] = v;
+          refresh();
+        });
+        input.setAttribute("data-role", `nc-graphic-field-${f.key}`);
+        input.setAttribute("aria-label", f.label);
+        return [el("span", "", f.label), input];
+      }));
+      refresh();
+    };
+    pick.addEventListener("change", build);
+
+    const apply = btn(t(clip ? "nc.graphicApply" : "nc.graphicAdd"), "nc-graphic-add", async () => {
+      const frames = Math.round(Number(seconds.value) * rate.num / rate.den);
+      if (invalid.size > 0 || !(frames > 0)) return toastError(t("nc.graphicInvalid"));
+      // Vor dem Rendern prüfen, ob die Grafik an die Stelle passt.
+      const place = (ref: string): Clip[] | null => {
+        const clips = project.doc.clips;
+        const fresh: Clip = clip
+          ? { ...(clips.find((c) => c.id === clip.id) ?? clip), ref, in: 0, out: frames }
+          : { id: uid(), track: "g", ref, in: 0, out: frames, at };
+        const rest = clips.filter((c) => c.id !== fresh.id);
+        if (clip && rest.length === clips.length) return null; // Clip wurde inzwischen entfernt
+        const free = !rest.some((c) => c.track === "g" && c.at < clipEnd(fresh) && clipEnd(c) > fresh.at);
+        return free ? change([...rest, fresh], fresh.id, {}) : null;
+      };
+      const at = this.#cursor;
+      if (!place("gfx:0")) return toastError(t("nc.graphicNoRoom"));
+      apply.disabled = true;
+      const r = await call<Source>("POST", `/projects/${project.id}/graphics`, { template: pick.value, data, frames });
+      apply.disabled = false;
+      if (this.#data?.project !== project) return;
+      if (!r.ok) return toastError(r.error);
+      const next = place(r.data.ref);
+      if (!next) return toastError(t("nc.graphicNoRoom"));
+      this.#sources.set(r.data.ref, r.data);
+      project.doc.clips = next;
+      this.#selected = next.find((c) => c.ref === r.data.ref)!.id;
+      this.#closeGraphics();
+      this.#touch();
+      this.#watchGraphics();
+    });
+    apply.className = "omp-btn-primary";
+    const top = el("div", ROW + "margin-bottom:6px;");
+    top.append(el("span", "", t("nc.graphicTemplate")), pick, el("span", "", t("nc.graphicSeconds")), seconds, apply);
+    const right = el("div", "flex:1;min-width:280px;");
+    right.append(still, note);
+    const cols = el("div", "display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;");
+    cols.append(form, right);
+    box.replaceChildren(head, top, cols);
+    build();
+  }
+
+  // Eingabefeld zu einem Formularfeld der Vorlage; `set` bekommt undefined bei ungültiger Eingabe.
+  #graphicInput(f: Field, value: unknown, set: (v: unknown) => void): HTMLElement {
+    if (f.kind === "bool") {
+      const i = el("input", "justify-self:start;");
+      i.type = "checkbox";
+      i.checked = value === true;
+      i.addEventListener("change", () => set(i.checked));
+      return i;
+    }
+    if (f.kind === "choice") {
+      const s = el("select");
+      f.options!.forEach((o, n) => s.append(new Option(o.label, String(n), false, o.value === value)));
+      s.addEventListener("change", () => set(parseField(f, s.value)));
+      return s;
+    }
+    const i = f.kind === "lines" ? el("textarea", "min-height:3.5em;") : el("input");
+    i.style.boxSizing = "border-box";
+    i.style.minWidth = "0";
+    if (i instanceof HTMLInputElement) i.type = f.kind === "color" ? "color" : f.kind === "number" ? "number" : "text";
+    i.value = value === undefined || value === null ? "" : String(value);
+    i.addEventListener("input", () => set(parseField(f, i.value)));
+    return i;
   }
 
   // ---- Voice-over ------------------------------------------------------------
@@ -1189,8 +1406,8 @@ class NewsCutView extends HTMLElement {
     const p = this.#data.project;
     const total = timelineLength(p.doc.clips);
     if (total === 0) return;
-    // Proxys aller Materialquellen (Voice-over braucht keinen)
-    const refs = [...new Set(p.doc.clips.map((c) => c.ref).filter((r) => !r.startsWith("vo:") && !this.#trimProxies.has(r)))];
+    // Proxys aller Materialquellen (Voice-over und Grafik brauchen keinen)
+    const refs = [...new Set(p.doc.clips.map((c) => c.ref).filter((r) => !r.startsWith("vo:") && !r.startsWith("gfx:") && !this.#trimProxies.has(r)))];
     const got = await Promise.all(refs.map((ref) => call<{ proxy: Proxy }>("POST", "/proxy", { ref })));
     let missing = 0;
     got.forEach((r, i) => {

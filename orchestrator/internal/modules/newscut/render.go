@@ -92,7 +92,38 @@ func buildRender(d Doc, rate review.Rate, width, height int, prof RenderProfile,
 	if total > pos {
 		black(total - pos)
 	}
-	graph = append(graph, fmt.Sprintf("%sconcat=n=%d:v=1:a=0[vout]", strings.Join(video, ""), len(video)))
+	gfx := d.Track(TrackG)
+	picture := "[vout]"
+	if len(gfx) > 0 {
+		picture = "[p0]"
+	}
+	graph = append(graph, fmt.Sprintf("%sconcat=n=%d:v=1:a=0%s", strings.Join(video, ""), len(video), picture))
+	// Grafik (Datei mit Alphakanal, Deckkraft nicht vormultipliziert) liegt über dem fertigen Bild. Ein- und Ausblenden wirkt auf den Alphakanal.
+	alphaFmt, mixFmt := "yuva420p", "yuv420"
+	if prof.PixFmt == "yuv422p" {
+		alphaFmt, mixFmt = "yuva422p", "yuv422"
+	}
+	for k, c := range gfx {
+		i, _, err := input(c)
+		if err != nil {
+			return nil, err
+		}
+		chain := fmt.Sprintf("[%d:v:0]setpts=PTS-STARTPTS,fps=%s,trim=start_frame=%d:end_frame=%d,setpts=PTS-STARTPTS,scale=%d:%d,setsar=1,format=%s",
+			i, fps, c.In, c.Out, width, height, alphaFmt)
+		if c.FadeIn > 0 {
+			chain += fmt.Sprintf(",fade=t=in:s=0:n=%d:alpha=1", c.FadeIn)
+		}
+		if c.FadeOut > 0 {
+			chain += fmt.Sprintf(",fade=t=out:s=%d:n=%d:alpha=1", c.Len()-c.FadeOut, c.FadeOut)
+		}
+		chain += fmt.Sprintf(",setpts=PTS+%d*%d/(%d*TB)[o%d]", c.At, rate.Den, rate.Num, k)
+		next := fmt.Sprintf("[p%d]", k+1)
+		if k == len(gfx)-1 {
+			next = "[vout]"
+		}
+		graph = append(graph, chain, fmt.Sprintf("%s[o%d]overlay=eof_action=pass:format=%s:alpha=straight,format=%s%s", picture, k, mixFmt, prof.PixFmt, next))
+		picture = next
+	}
 
 	graph = append(graph, fmt.Sprintf("anullsrc=r=48000:cl=stereo,atrim=end_sample=%d[abase]", samples(total, rate)))
 	mix := []string{"[abase]"}

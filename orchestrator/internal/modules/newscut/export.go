@@ -38,6 +38,9 @@ func directPlayout(d Doc, rate review.Rate, sources map[string]Source) ([]Playou
 	if len(d.Track(TrackA2)) > 0 {
 		reason("Voice-over/Atmo auf Spur A2")
 	}
+	if len(d.Track(TrackG)) > 0 {
+		reason("Grafik auf der Grafikspur")
+	}
 	ton := map[string]Clip{}
 	a1 := d.Track(TrackA1)
 	for _, a := range a1 {
@@ -112,7 +115,10 @@ func buildOTIO(title string, d Doc, rate review.Rate, sources map[string]Source)
 		return map[string]any{"OTIO_SCHEMA": "TimeRange.1", "start_time": rt(start), "duration": rt(dur)}
 	}
 	var tracks []any
-	for _, t := range []struct{ id, name, kind string }{{TrackV, "V1", "Video"}, {TrackA1, "A1", "Audio"}, {TrackA2, "A2", "Audio"}} {
+	for _, t := range []struct{ id, name, kind string }{{TrackV, "V1", "Video"}, {TrackG, "V2", "Video"}, {TrackA1, "A1", "Audio"}, {TrackA2, "A2", "Audio"}} {
+		if t.id == TrackG && len(d.Track(TrackG)) == 0 {
+			continue
+		}
 		children := []any{}
 		pos := int64(0)
 		for _, c := range d.Track(t.id) {
@@ -122,9 +128,13 @@ func buildOTIO(title string, d Doc, rate review.Rate, sources map[string]Source)
 			s := sources[c.Ref]
 			ref := map[string]any{"OTIO_SCHEMA": "ExternalReference.1", "name": s.Title,
 				"target_url": (&url.URL{Scheme: "file", Path: s.Path}).String(), "available_range": tr(s.StartFrames, s.Frames)}
+			meta := map[string]any{"ref": c.Ref, "gainDb": c.GainDB, "fadeInFrames": c.FadeIn, "fadeOutFrames": c.FadeOut, "link": c.Link}
+			if s.Graphic != nil {
+				meta["ografTemplate"], meta["ografData"] = s.Graphic.Template, s.Graphic.Data
+			}
 			children = append(children, map[string]any{"OTIO_SCHEMA": "Clip.2", "name": s.Title, "source_range": tr(s.StartFrames+c.In, c.Len()),
 				"media_references": map[string]any{"DEFAULT_MEDIA": ref}, "active_media_reference_key": "DEFAULT_MEDIA",
-				"metadata": map[string]any{"omp": map[string]any{"ref": c.Ref, "gainDb": c.GainDB, "fadeInFrames": c.FadeIn, "fadeOutFrames": c.FadeOut, "link": c.Link}}})
+				"metadata": map[string]any{"omp": meta}})
 			pos = c.End()
 		}
 		tracks = append(tracks, map[string]any{"OTIO_SCHEMA": "Track.1", "name": t.name, "kind": t.kind, "children": children})

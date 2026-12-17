@@ -1,7 +1,10 @@
 // Reine Schnittlogik (Kapitel 116): ganzzahlige Frames, Bereiche [in, out). DOM-frei, per `deno test` geprüft.
 
-export type Track = "v" | "a1" | "a2";
-export const TRACKS: Track[] = ["v", "a1", "a2"];
+export type Track = "v" | "a1" | "a2" | "g";
+export const TRACKS: Track[] = ["g", "v", "a1", "a2"]; // Reihenfolge der Anzeige: Grafik liegt über dem Bild
+
+// Nur Bild und O-Ton rücken nach. A2 bleibt liegen, Grafik folgt dem Bild darunter (followPicture).
+const ripples = (c: Clip): boolean => c.track === "v" || c.track === "a1";
 
 export interface Clip {
   id: string;
@@ -61,7 +64,40 @@ export function insert(clips: Clip[], sel: Selection, tracks: Track[], at: numbe
   const ripple: Track[] = tracks.includes("a2") ? ["a2"] : ["v", "a1"];
   const len = sel.out - sel.in;
   const split = splitAt(clips, at, ripple, id);
-  return [...split.map((c) => ripple.includes(c.track) && c.at >= at ? { ...c, at: c.at + len } : c), ...newClips(sel, tracks, at, id)];
+  return followPicture(clips, [...split.map((c) => ripple.includes(c.track) && c.at >= at ? { ...c, at: c.at + len } : c), ...newClips(sel, tracks, at, id)]);
+}
+
+// Grafik gehört zum Bild, über dem sie beginnt: rückt dieses Bild, rückt sie mit — sonst stünde nach dem Umschneiden ein
+// Name unter der falschen Person. Verglichen wird das Quellbild unter dem Anfang der Grafik vorher und nachher. Ohne Bild
+// darunter bleibt sie liegen; `drop`: mit dem Bild verschwindet auch die Grafik (Entfernen und aufrücken). Trifft eine
+// Grafik dabei auf die nächste, wird die vordere gekürzt; liegen zwei am selben Anfang, bleibt die spätere.
+function followPicture(before: Clip[], after: Clip[], drop = false): Clip[] {
+  const known = new Set(before.map((c) => c.id));
+  let moved = false;
+  const next = after.flatMap((g) => {
+    if (g.track !== "g") return [g];
+    const under = before.find((c) => c.track === "v" && g.at >= c.at && g.at < clipEnd(c));
+    if (!under) return [g];
+    const frame = under.in + g.at - under.at;
+    const shows = (c: Clip) => c.track === "v" && c.ref === under.ref && frame >= c.in && frame < c.out;
+    const same = after.find((c) => c.id === under.id);
+    const now = (same && shows(same) ? same : undefined) ?? after.find((c) => !known.has(c.id) && shows(c)) ?? same;
+    if (!now) {
+      moved ||= drop;
+      return drop ? [] : [g];
+    }
+    const at = now.at + Math.max(0, Math.min(clipLen(now) - 1, frame - now.in));
+    if (at === g.at) return [g];
+    moved = true;
+    return [{ ...g, at }];
+  });
+  if (!moved) return after;
+  const own = next.filter((c) => c.track === "g").sort((a, b) => a.at - b.at);
+  return next.flatMap((g) => {
+    const follower = g.track === "g" ? own[own.indexOf(g) + 1] : undefined;
+    if (!follower || clipEnd(g) <= follower.at) return [g];
+    return follower.at > g.at ? [fitFades({ ...g, out: g.in + follower.at - g.at })] : [];
+  });
 }
 
 // Überschreiben (z. B. B-Bilder über laufenden O-Ton): nur die genannten Spuren, nichts rückt.
@@ -79,11 +115,11 @@ export function remove(clips: Clip[], clipId: string, ripple: boolean): Clip[] {
   if (!c) return clips;
   const gone = partners(clips, c);
   const rest = clips.filter((x) => !gone.has(x.id));
-  if (!ripple || c.track === "a2") return rest;
+  if (!ripple || !ripples(c)) return rest;
   const end = clipEnd(c);
-  const main = rest.filter((x) => x.track !== "a2");
+  const main = rest.filter(ripples);
   if (main.some((x) => x.at < end && clipEnd(x) > c.at)) return rest;
-  return rest.map((x) => x.track !== "a2" && x.at >= end ? { ...x, at: x.at - clipLen(c) } : x);
+  return followPicture(clips, rest.map((x) => ripples(x) && x.at >= end ? { ...x, at: x.at - clipLen(c) } : x), true);
 }
 
 export function overlaps(clips: Clip[]): boolean {
@@ -121,16 +157,16 @@ export function change(clips: Clip[], clipId: string, patch: ClipPatch): Clip[] 
     if (y.in < 0 || y.out <= y.in || y.at < 0 || (y.fadeIn ?? 0) < 0 || (y.fadeOut ?? 0) < 0) bad = true;
     return fitFades(y);
   });
-  return bad || overlaps(next) ? null : next;
+  return bad || overlaps(next) ? null : followPicture(clips, next);
 }
 
 // Lücke schließen/öffnen ist nur eindeutig, wenn im Bereich der Gruppe auf Bild und O-Ton nichts anderes liegt
 // (sonst z. B. B-Bilder über O-Ton: Nachrücken würde den Gleichlauf zerstören).
 function standsAlone(clips: Clip[], group: Clip[]): boolean {
-  if (group.some((c) => c.track === "a2")) return false;
+  if (!group.every(ripples)) return false;
   const ids = new Set(group.map((c) => c.id));
   const start = Math.min(...group.map((c) => c.at)), end = Math.max(...group.map(clipEnd));
-  return !clips.some((x) => x.track !== "a2" && !ids.has(x.id) && x.at < end && clipEnd(x) > start);
+  return !clips.some((x) => ripples(x) && !ids.has(x.id) && x.at < end && clipEnd(x) > start);
 }
 
 // Kante eines Clips ziehen (`delta` Frames nach rechts positiv), verbundene Clips gehen mit. `ripple` lässt die
@@ -146,19 +182,19 @@ export function trim(clips: Clip[], clipId: string, side: "in" | "out", delta: n
     const grow = side === "out" ? d : -d;
     let bad = false;
     const next = clips.map((x) => {
-      if (!ids.has(x.id)) return follow && x.track !== "a2" && x.at >= end ? { ...x, at: x.at + grow } : x;
+      if (!ids.has(x.id)) return follow && ripples(x) && x.at >= end ? { ...x, at: x.at + grow } : x;
       const y = side === "out" ? { ...x, out: x.out + d } : { ...x, in: x.in + d, at: follow ? x.at : x.at + d };
       if (y.in < 0 || y.at < 0 || y.out <= y.in || (frames !== undefined && y.out > Math.max(frames, x.out))) bad = true;
       return fitFades(y);
     });
-    if (!bad && !overlaps(next)) return next;
+    if (!bad && !overlaps(next)) return followPicture(clips, next);
   }
   return clips;
 }
 
 // Clip an eine andere Stelle ziehen. `pointer` = Zeitleistenposition unter der Maus, `at` = gewünschter neuer Anfang.
 // Umsortieren: Gruppe herausnehmen (Lücke schließen) und an der nächsten Schnittkante beim Zeiger einfügen.
-// `free`, Spur A2 und überdeckte Clips: nur auf `at` legen; null, wenn dort schon etwas liegt.
+// `free`, Spur A2, Grafik und überdeckte Clips: nur auf `at` legen; null, wenn dort schon etwas liegt.
 export function move(clips: Clip[], clipId: string, at: number, pointer: number, free: boolean, id: NewId): Clip[] | null {
   const c = clips.find((x) => x.id === clipId);
   if (!c) return null;
@@ -169,14 +205,14 @@ export function move(clips: Clip[], clipId: string, at: number, pointer: number,
   }
   const start = Math.min(...group.map((x) => x.at)), len = Math.max(...group.map(clipEnd)) - start;
   const rest = clips.filter((x) => !ids.has(x.id));
-  const edges = [0, ...rest.filter((x) => x.track !== "a2").flatMap((x) => [x.at, clipEnd(x)])];
+  const edges = [0, ...rest.filter(ripples).flatMap((x) => [x.at, clipEnd(x)])];
   const edge = edges.reduce((a, b) => Math.abs(b - pointer) < Math.abs(a - pointer) ? b : a);
   const target = edge >= start + len ? edge - len : edge;
   if (target === start) return clips;
-  const closed = rest.map((x) => x.track !== "a2" && x.at >= start + len ? { ...x, at: x.at - len } : x);
-  const open = splitAt(closed, target, ["v", "a1"], id).map((x) => x.track !== "a2" && x.at >= target ? { ...x, at: x.at + len } : x);
+  const closed = rest.map((x) => ripples(x) && x.at >= start + len ? { ...x, at: x.at - len } : x);
+  const open = splitAt(closed, target, ["v", "a1"], id).map((x) => ripples(x) && x.at >= target ? { ...x, at: x.at + len } : x);
   const next = [...open, ...group.map((x) => ({ ...x, at: target + x.at - start }))];
-  return overlaps(next) ? null : next;
+  return overlaps(next) ? null : followPicture(clips, next);
 }
 
 // Bild/Ton lösen (für J-/L-Schnitt).

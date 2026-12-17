@@ -23,6 +23,8 @@ type Module struct {
 	Assets  *asset.Store
 	DataDir string // leer = $OMP_NEWSCUT_DIR oder data/newscut
 	Media   Media  // nur Tests
+	// GraphicsURL/GraphicsToken: Renderdienst für Grafik; leer = $OMP_NEWSCUT_GRAPHICS_URL und $OMP_NEWSCUT_GRAPHICS_TOKEN(_FILE).
+	GraphicsURL, GraphicsToken string
 	// Jobs: Job-Dispatcher (Hostwahl, Sperren je Aufrufer, Anzeige unter „ffmpeg-Jobs“); nil = ffmpeg direkt starten.
 	Jobs *jobrun.Dispatcher
 
@@ -61,8 +63,13 @@ func (m *Module) service(d module.Deps) *service {
 		media = &platformMedia{review: m.Review, ingest: m.Ingest, tools: t}
 	}
 	m.ctx, m.end = context.WithCancel(context.Background())
+	gfxURL, gfxToken := m.GraphicsURL, m.GraphicsToken
+	if gfxURL == "" {
+		gfxURL, gfxToken = graphicsConfig()
+	}
 	m.svc = &service{st: &store{db: d.DB}, dir: dir, tools: t, media: media, assets: m.Assets, audit: d.Audit,
 		voice: &voiceStore{dir: filepath.Join(dir, "voice"), tools: t},
+		gfx:   newGraphicsStore(m.ctx, filepath.Join(dir, "graphics"), gfxURL, gfxToken),
 		proxy: newProxies(m.ctx, filepath.Join(dir, "proxies"), t, media)}
 	return m.svc
 }

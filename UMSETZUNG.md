@@ -7461,6 +7461,7 @@ Reihenfolge: zuerst die beiden Vorprüfungen, weil sie den Aufbau ändern könne
 | 116.10 | Direkt sendbar: Schnittliste → Playout-Events (nach 116.2) | Live-Lauf |
 | 116.11 | Export (Formatbeschreibungen vorher lesen) | Rücklesen, Testvektoren |
 | 116.12 | Handbücher, Doku-Index, Katalog | `sh docs/entwicklung/doku-index.sh` |
+| 116.13 | Grafikspur: OGraf-Vorlagen über einen eigenständigen Renderdienst (ARCHITECTURE §40.7) | Go-Test: Bild für Bild über der Bildspur; Logik-Tests; Browser mit echtem Renderdienst |
 
 **Stand je Schritt (2026-12-04, auf Nutzerwunsch in einer Sitzung):**
 
@@ -7478,6 +7479,7 @@ Reihenfolge: zuerst die beiden Vorprüfungen, weil sie den Aufbau ändern könne
 | 116.10 | gebaut: „An Playlist anhängen“ (`playlist.import`, append); Dokumentformat in Go und Rust gegen dieselbe Testdatei geprüft; **kein Live-Lauf** mit laufender Automation und echtem Asset |
 | 116.11 | erledigt für OpenTimelineIO (nicht mit fremdem Programm eingelesen); EDL nicht gebaut |
 | 116.12 | erledigt (Handbücher de/en, HANDBUCH/MANUAL; kein Node, daher kein Katalogeintrag) |
+| 116.13 | erledigt (2026-12-17): Vorschau, MXF, MP4 Bild für Bild geprüft (25 B/s, Prüfgrafik); mit echtem Renderdienst und der Vorlage `omp-lower-third` in 1080p25, 1080p50 und 720p50 gerendert (Lage der Grafik Bild für Bild nachgemessen) und im Browser bedient. Nicht geprüft: UHD, Hoch- und Quadratformat, Rendern über den Job-Dispatcher auf einem anderen Rechner |
 
 **Filter-Editor (Nutzermeldung während Kap. 116):** Eingabedateien/Spuren wählbar und Prüfung mit ffmpeg
 (`POST /api/v1/jobs/filtercheck`), Commit 556ce475; im Browser geprüft.

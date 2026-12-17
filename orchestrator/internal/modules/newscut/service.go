@@ -20,6 +20,7 @@ type service struct {
 	tools  *tools
 	media  Media
 	voice  *voiceStore
+	gfx    *graphicsStore
 	proxy  *proxies
 	assets *asset.Store
 	audit  module.DomainAudit
@@ -28,6 +29,9 @@ type service struct {
 func (s *service) resolve(ctx context.Context, ref string) (Source, error) {
 	if strings.HasPrefix(ref, "vo:") {
 		return s.voice.Resolve(ref)
+	}
+	if strings.HasPrefix(ref, "gfx:") {
+		return s.gfx.Resolve(ref)
 	}
 	return s.media.Resolve(ctx, ref)
 }
@@ -73,6 +77,7 @@ func (s *service) requestRender(ctx context.Context, projectID, profile, actor s
 	if p.Doc.Length() == 0 {
 		problems = append(problems, "Die Zeitleiste ist leer")
 	}
+	problems = append(problems, graphicProblems(src)...)
 	for _, c := range src {
 		if c.Growing {
 			problems = append(problems, fmt.Sprintf("„%s“ wird noch aufgenommen – Rendern erst nach Aufnahmeende", c.Title))
@@ -114,7 +119,7 @@ func (s *service) render(ctx context.Context, r Render) (path, assetID string, e
 	}
 	prof := renderProfiles[r.Profile]
 	src := s.sources(ctx, r.Doc)
-	if problems := Validate(r.Doc, p.Rate, src); len(problems) > 0 {
+	if problems := append(Validate(r.Doc, p.Rate, src), graphicProblems(src)...); len(problems) > 0 {
 		return "", "", fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
 	dir := filepath.Join(s.dir, "renders")
@@ -190,7 +195,11 @@ func (s *service) register(p Project, r Render, src map[string]Source, path stri
 	}
 	var from []map[string]any
 	for _, c := range r.Doc.Clips {
-		from = append(from, map[string]any{"ref": c.Ref, "title": src[c.Ref].Title, "track": c.Track, "in": c.In, "out": c.Out, "at": c.At})
+		e := map[string]any{"ref": c.Ref, "title": src[c.Ref].Title, "track": c.Track, "in": c.In, "out": c.Out, "at": c.At}
+		if g := src[c.Ref].Graphic; g != nil {
+			e["template"], e["data"] = g.Template, g.Data
+		}
+		from = append(from, e)
 	}
 	cur, err := s.assets.GetAsset(a.ID)
 	if err != nil {

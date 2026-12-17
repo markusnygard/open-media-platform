@@ -1107,7 +1107,7 @@ original file is never changed in the process.
 
 ## 5c-3. News Cut (rough cut across several files)
 
-Tab **News Cut**. A cut project has one picture track (V), natural sound (A1) and voice-over/atmos (A2). Originals are
+Tab **News Cut**. A cut project has one picture track (V), natural sound (A1), voice-over/atmos (A2) and a graphics track (G). Originals are
 never changed. Rights: *view*, *edit*, *render*; whoever may edit can see intake material and running recordings.
 
 1. Create a project (title, format). Material with a different frame rate is rejected.
@@ -1135,6 +1135,13 @@ never changed. Rights: *view*, *edit*, *render*; whoever may edit can see intake
    preview remains authoritative.
 7. **Save** is a separate button.
 8. Video clips in the timeline show a small thumbnail at in and out (narrow clips at in only) once the source proxy is ready.
+9. **Graphics (lower third, title …):** set the insert point, press *+ Graphic*, choose template, duration and texts; the
+   still shows the graphic at once. *Add to timeline* places it on track G and renders it in the background
+   (“rendering”). You can keep cutting and save meanwhile; output has to wait. To change it, click the clip and *Edit
+   graphic*; that is also the only way to make it longer, while shortening and fades work as on other clips. A graphic
+   follows the picture it starts on: when that moves, the graphic moves too, and *Remove and close gap* takes it along.
+   It is visible in the rendered preview, not with *▶ Play timeline*. A project with graphics is not directly playable
+   and is rendered first. Available at 25 and 50 frames/s when a graphics renderer is set up (MANUAL, *News Cut*).
 
 **Stream Deck:** With a Stream Deck connected, **News Cut** appears as its own tab on the device while a project is open. Keys: ◀ 1 / ▶ (play) / 1 ▶,
 IN, OUT (with timecode), INSERT, OVERWRITE, B-ROLL, AMBIENCE, ◀◀ 10 / 10 ▶▶, TO END, SAVE, PREVIEW, MXF, MP4 (render progress in %). Small devices
